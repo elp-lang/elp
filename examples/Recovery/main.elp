@@ -109,13 +109,18 @@ export fn main() -> Either<bool, Error> {
 
 			.LOCAL { cause } ->
 				Log.error("the outbox is failing: {cause}")
-
-			.CANCELLED { remaining } ->
-				Log.info("cancelled with {remaining} unsent")
 		}
 	}
 
-	Log.info("delivered {report.delivered.count()}, failed {report.failed.count()}, {report.remaining} still pending")
+	// `exhausted` is read here rather than inferred from the counts,
+	// because a cancelled sync and a sync that deferred everything both
+	// leave `remaining > 0` and want different follow-ups. A cancellation
+	// is not logged as a failure: it is not one.
+	if report.exhausted {
+		Log.info("delivered {report.delivered.count()}, failed {report.failed.count()}, {report.remaining} still pending")
+	} else {
+		Log.info("stopped early: delivered {report.delivered.count()}, {report.remaining} still pending")
+	}
 
 	return Ok(report.failed.count() == 0)
 }

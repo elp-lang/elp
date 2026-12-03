@@ -151,8 +151,13 @@ export enum SyncError {
 	@message("the outbox failed: {cause}")
 	LOCAL { cause OutboxError },
 
-	@message("the sync was cancelled with {remaining} items unsent")
-	CANCELLED { remaining int },
+	// DELETED 2026-12-03 — `CANCELLED { remaining int }` was declared here
+	// and nothing in the program could construct it. That was recorded as
+	// evidence the type wanted to say something the language could not;
+	// the reading was wrong. **A cancellation is not an error** — nobody
+	// did anything incorrectly and the program survives — so the variant
+	// is gone rather than made constructible, and `SyncReport.exhausted`
+	// carries the fact (`error-handling.md`, `reactivity.md`).
 }
 
 // The conversions, and the argument for `?`.

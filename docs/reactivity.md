@@ -349,6 +349,97 @@ Three consequences, settled here rather than discovered later:
   is not special: `operators.md`'s "a call ends the turn" applies inside
   it, and a narrowing starts fresh there.
 
+### `cancelled()` — a body may ask, and a cancellation is not an error
+
+Decided 2026-12-03. Until this round, cancellation appeared fourteen
+times in this document and **every one was unwind-side** — `defer` running
+on the way out, cleanup *being* cancellation, a restart waiting for the
+old coroutine to finish unwinding. There was no way for a body to observe
+its own cancellation. It was something that happened *to* code, never
+something code could ask about, which made "cooperative" only half true:
+the runtime cooperated at yield points and the body got no say.
+
+```elp
+import { cancelled } from elp.concurrency
+
+export fn Syncer.syncAll(&var self) -> SyncReport {
+	for item in self.outbox.pendingItems() by item.id {
+		if cancelled() { break }
+		...
+	}
+
+	return SyncReport { delivered, failed, remaining, exhausted }
+}
+```
+
+**It takes no argument.** Go threads a `ctx` through every signature
+because its cancellation lives in a value the caller passes down; elp's
+coroutines are owned by the runtime and this document rejected function
+colouring, so `cancelled()` asks the runtime about the *current*
+coroutine. That is a benefit falling out of the no-colouring decision
+rather than a new cost, and it is the one place that decision pays
+something back.
+
+**What it is for: a cancellation is not an error.** The decision-maker's
+statement is the rule — *"if it's cancelled that's still an `Ok`, it's
+not an error and the program survives"* — and Kotlin is the precedent,
+where `CancellationException` is deliberately not treated as a failure.
+Nobody did anything wrong; somebody asked for the work to stop.
+
+But an `Ok` has to be **returned**, and an unwind does not return. So
+this is not a claim about an error type; it is a claim about where the
+unwind stops, and `cancelled()` is what lets the body stop it *before it
+starts*. The loop breaks, the function reaches its `return`, and the
+result is an honest partial one.
+
+#### It is Ok only where the success type has a partial inhabitant
+
+This cannot be a global rule, and that is the important part.
+
+- `syncAll() -> SyncReport` already carries `remaining`. A cancelled sync
+  is a report with a large `remaining`. **Ok, genuinely** — the type said
+  so before anyone added anything.
+- `AudioDriver.started() -> Either<Self, AudioError>`
+  (`examples/Playhead`) has nothing to put in an `Ok` if it is cancelled
+  halfway. **It cannot be Ok**, and the unwind has to keep going.
+
+Whether a cancellation is an acceptable outcome is therefore a property
+of the function's own return type, decided per site. Which is also why it
+is **not** `defer (exit)`'s job: a `defer` runs *during* the unwind,
+inside the frame being torn down, and the frame being torn down is the
+wrong vantage point for a decision that belongs to the return type. That
+objection is positional and holds whatever an exit binding carries.
+
+#### The two paths layer, and a forgotten poll is still safe
+
+Polling and unwinding are not alternatives:
+
+| | |
+|---|---|
+| **Polled** | The body breaks, exits normally, `defer`s run on normal exit, the caller gets a partial value. |
+| **Not polled** | Cancellation lands at the next yield point and unwinds, `defer`s run on the unwind, the caller gets nothing. |
+
+Both run the `defer`s, so the acquisition idiom (`error-handling.md`) is
+correct either way and needs no cancellation-specific case. A forgotten
+poll degrades to the old behaviour rather than to a leak, which makes
+this additive in the strict sense.
+
+The cost, stated: **`cancelled()` is at-least-once-if-you-write-it**, the
+same shape as the `defer` it sits beside, and nothing can check it —
+"this loop should be interruptible" is not a property a signature carries.
+A long loop with no poll is a responsiveness bug, not a correctness one.
+
+And it does **not** make `commit` unnecessary (`error-handling.md`): an
+unpolled cancellation still unwinds mid-mutation, so copy-and-swap is
+still what gives the strong guarantee there.
+
+#### What it rules out
+
+`pure` bodies cannot call it, because it reads ambient runtime state —
+which is correct and needs no new rule, since `pure`'s admission test
+already forbids reading anything not passed in. `realtime` bodies have no
+use for it: an audio callback is not a coroutine and cannot be cancelled.
+
 ### Keyed restart, not auto-tracking
 
 `effect(roomId) { ... }` restarts when `roomId` changes. Dependencies

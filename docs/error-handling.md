@@ -222,10 +222,21 @@ has to stay legal because the corpus has three sightings of it
 (`Json/internal/parser.elp:98,121`, `SqliteBinding/db.elp:167`), each
 discarding a successful result and propagating the failure.
 
-The property this buys: **the lines a function can exit from are exactly
-the lines ending in `?` and the lines containing `return`.** Checking
-that an acquisition is compensated becomes reading the left margin
-rather than parsing expressions.
+The property this buys: **the lines a function can exit from *with a
+value* are exactly the lines ending in `?` and the lines containing
+`return`.** Reviewing the value-carrying exits becomes reading the left
+margin rather than parsing expressions.
+
+The qualifier was added on 2026-12-03 and is not a weakening — it is the
+reason the acquisition idiom below is load-bearing rather than stylistic.
+A function has **four** ways out, not two: a normal return, a
+`?`-propagated `Err`, a cancellation unwind and a panic unwind. The last
+two can begin at *any call*, because `reactivity.md` rejected function
+colouring and so any call may be a yield point. So compensation written
+per-exit covers two exits out of four however carefully it is written,
+and a `defer` registered before the first exit covers all four. That is
+an argument from the language's own concurrency decisions rather than a
+preference.
 
 It is also what makes this section's reversal of
 `grammar-script-notes.md` gap #3 an argument rather than a drift. That
@@ -611,6 +622,71 @@ logs, once, because it is the layer that will not return it any further.
 
 Convention, not a rule — it is not checkable without knowing what counts as
 logging, and the lint that tried would fire on every sensible `Log.debug`.
+
+## Cancellation is not an error, and has no variant
+
+Decided 2026-12-03, and it **deletes** a variant rather than adding one.
+
+`Recovery/types/errors.elp` declared `SyncError.CANCELLED { remaining }`
+and nothing in the program could construct it, which this document
+recorded as evidence that *"the type wanted to say something the language
+cannot"*. That reading was wrong. The type wanted to say something that
+**is not an error**: nobody did anything incorrectly, and the program
+survives — somebody asked for the work to stop.
+
+So the variant is gone, and the report carries the fact instead:
+
+```elp
+export object SyncReport {
+	const delivered [Receipt],
+	const failed    [SyncFailure],
+	const remaining int,
+	const exhausted bool,
+}
+```
+
+`exhausted` is the one piece the loop knows and the counts do not. A
+cancelled sync and a sync that deferred every item both leave
+`remaining > 0`, so without it the caller cannot tell "stopped early"
+from "tried everything, none of it worked" — and those have different
+follow-ups. One `bool`, set by the loop, no language surface.
+
+**The mechanism is `cancelled()`** (`reactivity.md`): a body may ask
+whether it has been cancelled, break, and reach its own `return`. An
+`Ok` has to be *returned* and an unwind does not return, so the body has
+to stop the unwind before it starts.
+
+### What this changes about propagation, and what it does not
+
+**`?` never sees a cancellation.** `?` propagates an `Err`; a
+cancellation is an unwind, so it travels straight past every `?` in the
+function without interacting with any of them. There is no
+`?`-on-cancellation rule to design, and the three propagation rules above
+are untouched.
+
+**It is `Ok` only where the success type has a partial inhabitant.**
+`SyncReport` does. `Either<Self, AudioError>` in
+`examples/Playhead/main.elp` does not — a half-constructed audio driver
+is not a value — so a cancellation there must keep unwinding. This is a
+per-function property of the return type, which is why it cannot be a
+global rule and why it is not `defer (exit)`'s job: a `defer` runs inside
+the frame being torn down, and that frame is the wrong place to decide
+something the return type owns.
+
+**Handle-once is unaffected.** The rule below is that an error is either
+logged or returned, never both. A cancellation is neither, so there is
+nothing to log and nothing to return — the partial report is an ordinary
+success value and the caller reads it like any other.
+
+**The three guarantees still need `commit`.** An *unpolled* cancellation
+still unwinds mid-mutation, so copy-and-swap is still what supplies the
+strong guarantee; `cancelled()` narrows how often that path is taken and
+does not remove it.
+
+**What stays open**: `background` has no join, so a cancelled background
+coroutine's partial result still has nowhere to go. That is the register's
+item and it is untouched by this — it is about the absence of a channel
+back, not about cancellation's classification.
 
 ## A library may not trap on input
 

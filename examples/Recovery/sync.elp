@@ -2,6 +2,7 @@
 // does, which is the thing no other corpus entry does.
 
 import { Either, From } from elp.types
+import { cancelled } from elp.concurrency
 import { OutboxItem, Receipt } from .types.item
 import { TransportError, OutboxError, SyncError } from .types.errors
 import { Transport } from .internal.transport
@@ -29,6 +30,12 @@ export object SyncReport {
 	const delivered [Receipt],
 	const failed    [SyncFailure],
 	const remaining int,
+
+	// ADDED 2026-12-03 with `cancelled()`. The counts cannot say this: a
+	// cancelled sync and a sync that deferred every item both leave
+	// `remaining > 0`, and those have different follow-ups. The loop is
+	// the only thing that knows whether it reached the end, so it says so.
+	const exhausted bool,
 }
 
 export object SyncFailure {
@@ -161,8 +168,18 @@ export fn Syncer.sendOne(&var self, id string) -> Either<Receipt, SyncError> {
 export fn Syncer.syncAll(&var self) -> SyncReport {
 	var delivered [Receipt] = []
 	var failed [SyncFailure] = []
+	var exhausted = true
 
 	for item in self.outbox.pendingItems() by item.id {
+		// FINDING 11, RESOLVED — see below. A cancelled sync is an `Ok`
+		// with an honest partial report, which needs the body to stop the
+		// unwind *before it starts*, because an `Ok` has to be returned
+		// and an unwind does not return.
+		if cancelled() {
+			exhausted = false
+			break
+		}
+
 		match self.sendOne(item.id) {
 			Ok(receipt) -> delivered.append(receipt)
 
@@ -183,22 +200,50 @@ export fn Syncer.syncAll(&var self) -> SyncReport {
 		delivered,
 		failed,
 		remaining = self.outbox.pendingCount(),
+		exhausted,
 	}
 }
 
-// FINDING 11 — cancellation has no representation in the report.
+// FINDING 11 — RESOLVED 2026-12-03, by deleting a variant rather than
+// adding a mechanism.
 //
-// `SyncError.CANCELLED { remaining }` is declared in `types/errors.elp` and
-// nothing in this file can construct it. A cancellation unwinds the loop
-// above; it does not arrive as an `Err` from `sendOne`, because
-// cancellation is not an error value in elp — it is an unwind, which is why
-// `defer` is specified to run on it.
+// The finding read: *"`SyncError.CANCELLED { remaining }` is declared in
+// `types/errors.elp` and nothing in this file can construct it … the
+// variant is left in place as the evidence that the type wanted to say
+// something the language cannot."*
 //
-// So a cancelled sync produces no report at all, and the caller cannot tell
-// a cancelled sync from a crashed one. The register already carries
-// *"cancellation during mutation, with no cell thread"* and
-// *"`background` has no join"*; this is the same gap seen from the error
-// side, and the variant is left in place as the evidence that the type
-// wanted to say something the language cannot.
+// **The diagnosis was wrong in a useful way.** The type did want to say
+// something, and it was not an error: nobody did anything incorrectly and
+// the program survives. Somebody asked for the work to stop. So the
+// variant is gone and the report carries the fact (`exhausted`).
+//
+// What the resolution needed was the observation that **an `Ok` has to be
+// returned, and an unwind does not return** — so "cancellation is a
+// success" is a claim about where the unwind *stops*, not about an error
+// type. `cancelled()` lets this body stop it before it starts, break, and
+// reach its own `return` with a partial result (`reactivity.md`).
+//
+// Two things this entry now demonstrates that no other does:
+//
+//   1. **It is `Ok` only where the success type has a partial inhabitant.**
+//      `SyncReport` has one. `examples/Playhead`'s
+//      `Either<AudioDriver, AudioError>` does not — a half-built audio
+//      driver is not a value — so a cancellation there must keep
+//      unwinding. The classification is per return type, which is why it
+//      cannot be a global rule.
+//   2. **It is not `defer (exit)`'s job.** A `defer` runs *during* the
+//      unwind, inside the frame being torn down, and that frame is the
+//      wrong vantage point for a decision the return type owns. The
+//      objection is positional and holds whatever an exit binding carries.
+//
+// The cost: `cancelled()` is at-least-once-if-you-write-it, and nothing
+// checks it — "this loop should be interruptible" is not a property a
+// signature carries. A loop with no poll degrades to the unwind, which is
+// the old behaviour rather than a leak, so the feature is additive in the
+// strict sense.
+//
+// Still open and untouched by this: **`background` has no join**, so a
+// cancelled background coroutine's partial report has nowhere to go. That
+// is about the absence of a channel back, not about classification.
 
 // vim: ft=kotlin
