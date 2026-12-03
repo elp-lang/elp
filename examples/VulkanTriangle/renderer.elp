@@ -116,7 +116,7 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 		ppEnabledExtensionNames = null,
 	}
 
-	var instanceSlot Optional<VkInstance> = null
+	var instanceSlot Optional<VkInstance> = nil
 
 	match vkCreateInstance(&info, null, &var instanceSlot) {
 		0    -> {}
@@ -132,7 +132,7 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 	// has never specified (`error-handling.md`, "what the 36 `throw` sites
 	// were really asking for"). `.orError(e)` turns an `Optional<T>` into an
 	// `Either<T, E>` and `?` propagates it — two decided things.
-	const instance = instanceSlot.orError(RenderError.NO_INSTANCE { code = 0 })?
+	const instance = instanceSlot ?? return Err(RenderError.NO_INSTANCE { code = 0 })
 
 	// GAP 4 — still open, and sharper than it was.
 	//
@@ -181,7 +181,7 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 	// The first call still passes `null`, which `&Buffer<...>` cannot express;
 	// that is the one piece left open, and it is a signal that one C symbol is
 	// two operations rather than a weakness in the storage design.
-	var count Optional<int> = null
+	var count Optional<int> = nil
 	vkEnumeratePhysicalDevices(instance, &count, null)
 
 	const found = count ?? 0
@@ -202,16 +202,16 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 	// ABI does not relate the two returns. A binding package would do it once
 	// in a wrapper returning `[VkPhysicalDevice]`, which is what a wrapper is
 	// for.
-	const physical = gpus.at(0).orError(RenderError.NO_GPU)?
+	const physical = gpus.at(0) ?? return Err(RenderError.NO_GPU)
 
-	var surfaceSlot Optional<VkSurfaceKHR> = null
+	var surfaceSlot Optional<VkSurfaceKHR> = nil
 
 	match glfwCreateWindowSurface(&instance, &window.handle, null, &var surfaceSlot) {
 		0    -> {}
 		code -> return Err(.NO_SURFACE { code })
 	}
 
-	const surface = surfaceSlot.orError(RenderError.NO_SURFACE { code = 0 })?
+	const surface = surfaceSlot ?? return Err(RenderError.NO_SURFACE { code = 0 })
 
 	// Nothing would attach here even with a mechanism, and the omission is
 	// a finding rather than an oversight: `vkDestroySurfaceKHR` is an
@@ -219,7 +219,7 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 	// the one handle this program cannot destroy. The error path leaks
 	// exactly what the success path leaks.
 
-	var deviceSlot Optional<VkDevice> = null
+	var deviceSlot Optional<VkDevice> = nil
 
 	match vkCreateDevice(physical, null, null, &var deviceSlot) {
 		0    -> {}
@@ -227,17 +227,17 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 	}
 
 	// CLEANUP 2 — vkDestroyDevice(device, null)
-	const device = deviceSlot.orError(RenderError.NO_DEVICE { code = 0 })?
+	const device = deviceSlot ?? return Err(RenderError.NO_DEVICE { code = 0 })
 
 	// The borrowed handle. No status code at all, because nothing is created:
 	// this reads a pointer out of the device. So the slot is the *only*
 	// evidence here, and `??` is carrying real weight rather than satisfying
 	// the type checker.
-	var queueSlot Optional<VkQueue> = null
+	var queueSlot Optional<VkQueue> = nil
 	vkGetDeviceQueue(device, 0, 0, &var queueSlot)
-	const graphics = queueSlot.orError(RenderError.NO_DEVICE { code = 0 })?
+	const graphics = queueSlot ?? return Err(RenderError.NO_DEVICE { code = 0 })
 
-	var swapchainSlot Optional<VkSwapchainKHR> = null
+	var swapchainSlot Optional<VkSwapchainKHR> = nil
 
 	match vkCreateSwapchainKHR(device, null, null, &var swapchainSlot) {
 		0    -> {}
@@ -245,9 +245,9 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 	}
 
 	// CLEANUP 3 — vkDestroySwapchainKHR(device, swapchain, null)
-	const swapchain = swapchainSlot.orError(RenderError.NO_SWAPCHAIN { code = 0 })?
+	const swapchain = swapchainSlot ?? return Err(RenderError.NO_SWAPCHAIN { code = 0 })
 
-	var poolSlot Optional<VkCommandPool> = null
+	var poolSlot Optional<VkCommandPool> = nil
 
 	match vkCreateCommandPool(device, null, null, &var poolSlot) {
 		0    -> {}
@@ -264,7 +264,7 @@ export fn Renderer.new(window &Window) -> Either<Self, RenderError> {
 	// it on the next line after this one.
 	//
 	// CLEANUP 4 — vkDestroyCommandPool(device, pool, null)
-	const pool = poolSlot.orError(RenderError.NO_SWAPCHAIN { code = 0 })?
+	const pool = poolSlot ?? return Err(RenderError.NO_SWAPCHAIN { code = 0 })
 
 	return Ok(Self {
 		instance, physical, device, graphics, surface, swapchain, pool,

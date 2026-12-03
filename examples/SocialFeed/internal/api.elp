@@ -55,7 +55,8 @@ fn ApiError.from(value HttpError) -> Self {
 
 // Returns the most recent posts in the feed.
 export fn getFeed() -> Either<[Post], ApiError> {
-	return Ok(Http.get<[Post]>("https://example.invalid/posts")?)
+	const posts = Http.get<[Post]>("https://example.invalid/posts")?
+	return Ok(posts)
 }
 
 // GAP 1 — a structural object type, and this is one of the three corpus
@@ -75,7 +76,8 @@ export fn createPost(body string, imagePath Optional<string>) -> Either<Post, Ap
 	const payload HttpBody<object{ body string, image Optional<string> }> =
 		.new(object{ body, image = imagePath }, contentType = .Multipart)
 
-	return Ok(Http.post<Post>("https://example.invalid/posts", payload)?)
+	const created = Http.post<Post>("https://example.invalid/posts", payload)?
+	return Ok(created)
 }
 
 // vim: ft=kotlin

@@ -123,8 +123,8 @@ export fn Graph.put(&var self, at Reference, formula Formula) {
 	// Unsubscribe from the old precedents, subscribe to the new ones. This is
 	// the half of the work the reverse edges exist for.
 	match previous {
-		.SOME(node) -> self.detach(at, node.precedents)
-		.NONE -> {}
+		nil  -> {}
+		node -> self.detach(at, node.precedents)
 	}
 
 	const precedents = referencesOf(formula)
@@ -150,20 +150,20 @@ fn Graph.attach(&var self, dependent Reference, to [Reference]) {
 		const node = self.nodes.get(precedent)
 
 		match node {
-			.SOME(n) -> self.nodes.set(precedent, n.copyWith(
-				dependents = n.dependents.copy().append(dependent),
-			))
-
 			// A formula may reference an empty cell, which is not an error —
 			// it is a cell that does not exist yet. So the edge is recorded
 			// against a node created on demand.
-			.NONE -> self.nodes.set(precedent, Node {
+			nil -> self.nodes.set(precedent, Node {
 				at         = precedent,
 				formula    = .LITERAL { of = .EMPTY },
 				cached     = .EMPTY,
 				precedents = [],
 				dependents = [dependent],
 			})
+
+			n -> self.nodes.set(precedent, n.copyWith(
+				dependents = n.dependents.copy().append(dependent),
+			))
 		}
 	}
 }
@@ -171,10 +171,10 @@ fn Graph.attach(&var self, dependent Reference, to [Reference]) {
 fn Graph.detach(&var self, dependent Reference, from [Reference]) {
 	for precedent in from {
 		match self.nodes.get(precedent) {
-			.SOME(n) -> self.nodes.set(precedent, n.copyWith(
+			nil -> {}
+			n   -> self.nodes.set(precedent, n.copyWith(
 				dependents = n.dependents.copy().removing(dependent),
 			))
-			.NONE -> {}
 		}
 	}
 }
@@ -184,8 +184,8 @@ fn Graph.detach(&var self, dependent Reference, from [Reference]) {
 // through `Rc`s in the version GAP 1 could not express.
 fn Graph.invalidate(&var self, at Reference) {
 	match self.nodes.get(at) {
-		.NONE -> {}
-		.SOME(node) -> {
+		nil -> {}
+		node -> {
 			self.nodes.set(at, node.copyWith(cached = nil))
 
 			// GAP 3 — this recursion is unbounded on a cyclic sheet, and the
@@ -197,8 +197,8 @@ fn Graph.invalidate(&var self, at Reference) {
 			// user-authored and may not be.
 			for dependent in node.dependents {
 				match self.nodes.get(dependent) {
-					.SOME(d) -> if d.cached != nil { self.invalidate(dependent) }
-					.NONE -> {}
+					nil -> {}
+					d   -> if d.cached != nil { self.invalidate(dependent) }
 				}
 			}
 		}

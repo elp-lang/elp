@@ -100,7 +100,8 @@ fn attemptCreate(req Request, store Store) -> Either<Link, RouteError> {
 	const submitted = req.body.decode<Link>()?
 	const target = Link.validate(submitted.target)?
 
-	return Ok(store.put(Link { code = Link.generateCode(), target })?)
+	const link = store.put(Link { code = Link.generateCode(), target })?
+	return Ok(link)
 }
 
 // `/abc123` -> look up `abc123`. Stripping the leading slash is a string

@@ -225,6 +225,75 @@ of inference-driven `into()` — elp does not silently change a value's
 type to make a call site work. The numeric tower itself (which widths
 exist, overflow behaviour, literal defaulting) is a separate design.
 
+## Optional has four access forms, and one spelling each
+
+Decided 2026-12-03. The question `core-language-probes.md` §5 left open
+was whether `?.` and `??` are conveniences or **the only** way to touch
+an optional. The answer is neither. There are four forms, all four carry
+a proof, and what actually needed deciding was that two of them had two
+spellings.
+
+`Optional<T>` is an ordinary enum with `.SOME(T)` and a `nil` literal.
+There is **no force-unwrap** — no `!`, no `.unwrap()`. The only `.unwrap`
+anywhere in this record is in a *Rust* sample at `memory-model.md:76`,
+shown to illustrate what Rust makes an author write. Nothing in elp
+asserts a payload is present; each form below proves it.
+
+| form | spelling | what carries the proof |
+|---|---|---|
+| **Binding** | `match x { nil -> …, v -> … }` | `v` is a local non-optional copy |
+| **In-place narrowing** | `if x != nil { … x … }` | flow, per the section below |
+| **Coalesce** | `x ?? other` | the right side supplies a `T` or diverges |
+| **Chain** | `x?.field` | yields `Optional<U>`; nil propagates |
+
+Binding is the primary mechanism — `patterns.md` already called it that,
+and the amendment below is why — and the other three are the
+conveniences.
+
+### One spelling: `nil` in patterns, `.SOME` in construction only
+
+The corpus had both. Nine sites matched `.SOME(x) -> …` / `.NONE -> …`
+(`Interpreter/runtime.elp`, `Recalc` ×6, `LinkShortener/internal/store.elp`)
+while this document and `patterns.md` matched `nil -> …` / `v -> …`. Two
+spellings for one job is the mistake `realtime` already made once in this
+record.
+
+**`nil` is the pattern, a bare identifier is the binding, and `.NONE` is
+not a pattern.** `.SOME(x)` survives in **construction only** —
+`parent = .SOME(of.alias())` — and it has to, because `parent = of.alias()`
+would be an implicit widening from `T` to `Optional<T>`, which this
+document bans in the same breath as inference-driven `into()`.
+
+### `??` and `?.` — and why neither is an exit
+
+`x ?? y` evaluates `x`; on `.SOME(v)` it yields `v`, and on `nil` it
+evaluates `y`. The right-hand side is either a `T` or a **diverging
+expression**, which is how the corpus was already writing propagation
+before anybody specified it:
+
+```elp
+const node = self.graph.nodes.get(at) ?? return Ok(.EMPTY)
+```
+
+Six live sightings of the diverging form (`Ledger/ledger.elp` ×5,
+`Recalc/recalc.elp`) and three of the value form (`TextSearch/search.elp`,
+`Expenses/internal/stats.elp`, `Recalc/internal/graph.elp`). The diverging
+form rests on the **bottom type**, which is owed (`error-handling.md`),
+and is its fourth customer.
+
+`x?.field` yields `Optional<U>` and short-circuits on nil. One sighting
+(`Recalc/internal/graph.elp:137`, `previous?.dependents ?? []`), and as of
+this round a second job: it is what makes an unconditional
+nullability-aware cleanup possible, `defer settingsSlot?.release()`.
+
+**Neither is an exit**, and that distinction is load-bearing. Both
+produce a *value* from a match on an ordinary enum, which is the bar
+`grammar-script-notes.md` gap #3 set — *"sugar over an explicit match,
+not a new control-flow primitive"*. The exit in `?? return Err(e)` comes
+from the `return` the author wrote, visible as a keyword on the line.
+`?` is the one that is itself an exit, which is why it is restricted to
+statement position (`error-handling.md`).
+
 ## Narrowing through `&&` and `||`
 
 Short-circuiting is what makes optional narrowing work, and the probes

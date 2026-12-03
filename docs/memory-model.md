@@ -933,6 +933,65 @@ rested on `release` taking `self`, and `release` now takes `&self`.
 | **Double release becomes spellable** | By-value release made it *unspellable*; `&self` does not. `sqlite3_close` twice is undefined behaviour. Two mitigations, neither ratified: a lint for a `release` called outside a `defer`, or the type guarding itself with a `var released bool` and `&var self` — one field, no language surface, and the kind of explicit thing this decision prefers. |
 | **Ordering is the author's** | Reverse release across several `with` bindings is now LIFO across several `defer`s, which is the same guarantee from the same mechanism — but only for resources released in *one* scope. `VulkanTriangle`'s renderer-before-window ordering spanned two files, and it now holds because `main` writes two `defer`s in acquisition order rather than because the construct arranged it. |
 
+### A C destructor binds as `&T`, which is what it always was
+
+Decided 2026-12-03. `examples/Playhead` GAP 6 found the hole `&self`
+leaves, and the fix is in the FFI binding rather than in the language.
+The entry declared
+
+```elp
+export fn delete_fluid_settings(settings FluidSettings)   // by value
+```
+
+with `FluidSettings implements Move`, so `release(&self)` could not call
+it: a `Move` value cannot be taken out of a borrow. The teardown of a
+resource became unspellable the moment the resource was reached through
+anything but ownership — and in that entry it is reached through a cell,
+because the C boundary requires one.
+
+**By-value was elp asserting something C never said.** The real signature
+is
+
+```c
+void delete_fluid_settings(fluid_settings_t *settings);
+```
+
+— a pointer. C has no move semantics and no way to express "this
+consumes", so writing the binding by value was a transcription that
+*added* meaning. `&FluidSettings` is the more faithful binding, and with
+it the ordinary pieces compose with nothing new:
+
+```elp
+export fn delete_fluid_settings(settings &FluidSettings)
+fn FluidSettings.release(&self) { delete_fluid_settings(self) }
+
+var settingsSlot = new_fluid_settings()
+defer settingsSlot?.release()
+```
+
+**There is no destructor concept and none is added.** "At scope exit" is
+the `defer` line, written by the author; `release` is a naming convention
+plus the `unreleased_resource` lint; `Scoped` is a marker, not an
+interface. The question *"how do we say `delete_fluid_settings` is called
+at scope exit?"* has no mechanism as its answer — the answer is that you
+write the line, which is the whole of this section's decision.
+
+The cost is row two of the table above, unchanged. By-value release made
+double release *unspellable* and `&self` does not; that bill was accepted
+on 2026-11-20 when `release` took `&self`, and this binding fix adds
+nothing to it. `sqlite3_close` twice is still undefined behaviour with a
+lint as the only guard.
+
+**What it resolves beyond the binding.** GAP 6 listed three candidates: a
+consuming `.take()` on a single-holder cell, `Scoped` reaching through a
+cell it knows it is the last holder of, and the `Move` resources living
+*beside* the cell rather than inside it. None is needed now. The third is
+still the right architecture for `Playhead` — what a deadline thread
+needs to **read** and what a program must **release** are different sets,
+and they were fused only because Swift's class could hold both — but it
+is an architectural preference rather than a workaround for an
+unspellable teardown.
+
 ### What deleting it dissolved
 
 Four open questions were about the construct and go with it:

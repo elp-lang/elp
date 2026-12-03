@@ -106,13 +106,13 @@ export fn Env.child(
 // Written below the way it wants to be written. It does not type.
 export fn Env.lookup(&self, name string) -> Optional<&Value> {
 	match self.bindings.get(name) {
-		.SOME(found) -> return .SOME(found)
-		.NONE -> {}
+		nil   -> {}
+		found -> return .SOME(found)
 	}
 
 	match self.parent {
-		.SOME(outer) -> return outer.get().lookup(name)
-		.NONE -> return nil
+		nil   -> return nil
+		outer -> return outer.get().lookup(name)
 	}
 }
 

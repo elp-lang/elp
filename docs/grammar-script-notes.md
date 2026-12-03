@@ -27,33 +27,70 @@ genuinely language-level questions it did surface were folded into
    The grammar gains `while expr block`, `break` and `continue` as
    statements.
 
-3. ~~**No `?` error-propagation operator.**~~ **Resolved** by
-   `error-handling.md`, and the note's own last sentence is what it
-   resolved to: `?` **is** sugar over an explicit match and not a new
-   control-flow primitive. The grammar gains a postfix operator and one
-   statement:
+3. ~~**No `?` error-propagation operator.**~~ **Amended 2026-12-03**, and
+   amended once already before that. The original note read: *"Errors are
+   always pattern-matched explicitly. The compiler is expected to warn on
+   unhandled `Either<_, E>` values that escape a scope, Go-style. If `?` is
+   ever added it would be sugar over an explicit match, not a new
+   control-flow primitive."*
+
+   The first amendment claimed the note's last sentence had been satisfied.
+   **It had not.** Both halves of that sentence were load-bearing and only
+   one was honoured: the admission condition was met and measured — 51 of
+   59 corpus returns existential with no handler branching on identity, and
+   `LinkShortener/main.elp`'s three-deep nested `match` — while the guard
+   clause was dropped. An operator that exits from *inside an expression*
+   is a control-flow primitive by any reading, and that property is what
+   produced the cleanup problem, the withdrawn `errdefer`, and
+   `examples/Playhead/main.elp`'s record of two `?` sightings and two
+   defects.
+
+   **The restriction that restores the guard: `?` is legal only where it is
+   the whole of a statement** — the entire initialiser of a binding, or an
+   expression statement on its own line. The grammar gains a postfix
+   operator whose use-site is constrained:
 
    ```
    try_expr  = expr '?'
    ```
 
-   `expr?` is legal only in a function whose return type is `Either<_, E>`,
-   and it propagates in exactly three cases — the error types match, `E`
-   declares `From<Source>`, or `E` is an interface the source conforms to.
-   All three are checkable from a signature alone.
+   ```
+   const settings = acquire()?              // legal — whole initialiser
+   statement.finalize()?                    // legal — whole statement
+   return Ok(Http.get<Content>(url)?)       // refused — nested in a call
+   return Http.get<Content>(url)?           // refused — bind it instead
+   ```
 
-   The unhandled-`Either` rule in this note's second sentence stands and is
-   what makes `?` safe to add: a value that escapes unconsumed is still an
+   So the lines a function can exit from are exactly the lines ending in
+   `?` and the lines containing `return`.
+
+   `expr?` propagates from `Either<_, E>` in three cases — the error types
+   match, `E` declares `From<Source>`, or `E` is an interface the source
+   conforms to — and from `Optional<T>` in a function returning
+   `Optional<_>`. It does not cross between the two sums: an `Optional` in
+   a function returning an `Either` has no error to propagate, and the
+   house spelling names one (`x ?? return Err(E)`). A Go-shaped
+   `const _, err = f()` binding was raised as an alternative and **refused**:
+   `Either` is a sum, a tuple is a product, and the conversion manufactures
+   a value that does not exist.
+
+   `?.` and `??` meet the original bar unamended, because both produce a
+   **value** from a match on an ordinary enum (`operators.md`); the exit in
+   `?? return Err(e)` is the author's own `return`.
+
+   The unhandled-`Either` rule in the note's second sentence stands and is
+   part of what makes `?` safe: a value that escapes unconsumed is still an
    error, and `?` is one of the ways to consume it.
 
-   `?` creates one problem it does not solve: a function that acquired
-   something before the first `?` leaks it on every invisible return. A
-   keyword for that (`errdefer`) was proposed and **withdrawn** — the
-   problem belongs to `memory-model.md`'s scoped release, which was
-   ratified as the answer to it, and the missing piece is a **consuming
-   `with` binding** — itself since deleted along with the keyword. No
-   grammar change
-   until that is decided; `error-handling.md` carries the four candidates.
+   `?` creates one problem it does not solve — a function that acquired
+   something before the first `?` leaks it on every early return. The
+   answer is not grammar but **ordering**: the acquisition idiom registers
+   `defer x?.release()` before any exit exists (`error-handling.md`). A
+   keyword for it (`errdefer`) was proposed and withdrawn; one candidate
+   survives for the case a plain `defer` cannot reach, `defer (exit) { … }`.
+
+   This list has now been amended twice — gap #5 by `aliasing.md`, and this
+   one — and the record keeps both as arguments rather than silent drift.
 
 4. **No `throw` in `.elp`.** The `throw` form seen in `.velp` component
    bodies lives in the view dialect, not the script dialect — script code

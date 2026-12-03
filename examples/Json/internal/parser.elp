@@ -175,10 +175,10 @@ fn Parser.take(&var self) -> Either<Optional<Token>, ParseError> {
 		}
 	}
 
-	return match self.lexer.next() {
-		nil      -> Ok(nil)
-		.SOME(r) -> Ok(.SOME(r?))
-	}
+	const next = self.lexer.next() ?? return Ok(nil)
+	const token = next?
+
+	return Ok(.SOME(token))
 }
 
 fn Parser.peek(&var self) -> Either<Optional<Token>, ParseError> {

@@ -105,23 +105,27 @@ fn ApiError.from(value HttpError) -> Self {
 // `error-handling.md` records that the type switch's only customer was this
 // comment. Four `?` and one concrete type now say what the code does.
 export fn getBlogPost(id string) -> Either<Content, ApiError> {
-	return Ok(Http.get<Content>("https://example.invalid/posts/{id}")?)
+	const post = Http.get<Content>("https://example.invalid/posts/{id}")?
+	return Ok(post)
 }
 
 // ADDED — `screens/blog/index.velp` called this and it did not exist.
 export fn getBlogContent() -> Either<[Content], ApiError> {
-	return Ok(Http.get<[Content]>("https://example.invalid/posts")?)
+	const posts = Http.get<[Content]>("https://example.invalid/posts")?
+	return Ok(posts)
 }
 
 // ADDED — `screens/about.velp` called this and it did not exist either.
 export fn getAboutContent() -> Either<Content, ApiError> {
-	return Ok(Http.get<Content>("https://example.invalid/about")?)
+	const about = Http.get<Content>("https://example.invalid/about")?
+	return Ok(about)
 }
 
 export fn createBlogPost(title string, body string, excerpt string) -> Either<Content, ApiError> {
 	const payload HttpBody<Content> = .new(Content.new(title, body, excerpt))
 
-	return Ok(Http.post<Content>("https://example.invalid/posts", payload)?)
+	const created = Http.post<Content>("https://example.invalid/posts", payload)?
+	return Ok(created)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

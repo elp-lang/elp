@@ -117,8 +117,8 @@ export fn Sheet.ensure(&var self, at Reference) -> Confined<Node> {
 	// every edge traversal in the program. Noted as the sharpest version of the
 	// question rather than answered.
 	match self.nodes.get(at) {
-		.SOME(existing) -> return existing
-		.NONE -> {}
+		nil      -> {}
+		existing -> return existing
 	}
 
 	const fresh = Confined<Node>.new(Node {

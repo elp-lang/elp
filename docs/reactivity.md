@@ -290,6 +290,64 @@ Its own rules:
   convenience, and it is the point where it meets `RecoveryBoundary`.
 - **It cannot modify the result.** Go permits this through named
   returns and it is reliably confusing.
+- **Its operands are read at scope exit, not at registration.** Go
+  evaluates a deferred call's arguments when the `defer` runs and makes
+  the call later; elp evaluates the whole statement at the exit.
+
+### Capture: the statement is checked as if written at every exit
+
+Decided 2026-12-03, forced by the acquisition idiom in
+`error-handling.md`:
+
+```elp
+var settingsSlot = new_fluid_settings()
+defer settingsSlot?.release()
+const settings = settingsSlot ?? return Err(.NO_SETTINGS)
+```
+
+The whole value of that shape is that the cleanup is registered **before
+any exit point exists**, so it cannot fall out of sync as error paths are
+added later. For it to work, the deferred statement has to read
+`settingsSlot` at the exit.
+
+Go's rule — arguments evaluated at registration, call made at exit —
+breaks it silently the moment the lines are reordered:
+
+```elp
+var settingsSlot Optional<FluidSettings> = nil
+defer settingsSlot?.release()        // captures nil under Go's rule
+settingsSlot = new_fluid_settings()  // and so this leaks
+```
+
+No diagnostic is available there, because under Go's rule that program is
+not wrong, merely useless.
+
+**The rule: a deferred statement is checked as if written at every exit
+point of its scope, and runs there.** That turns the failure into a
+liveness question the move checker already answers — *"`settingsSlot` was
+moved on line N; the `defer` on line M reads it"* — rather than a silent
+no-op. It is also what `defer` sounds like.
+
+Three consequences, settled here rather than discovered later:
+
+- **A `defer` in a loop body registers one per iteration**, which follows
+  from `defer` being scope-scoped rather than function-scoped. `n`
+  resources acquired in a loop are released at the end of each iteration
+  and not in one batch — so a resource that must outlive the iteration
+  cannot be `defer`red inside it. That is the second of the three cases
+  scope-exit release does not cover (`memory-model.md`).
+- **"Live at this exit" has to hold on a panic unwind**, where the exit
+  is mid-expression. The definition is the move checker's: a binding is
+  live if no path reaching this point has moved out of it. A panic
+  between two statements is an ordinary exit by that rule; a panic inside
+  the initialiser of a binding happens before the binding exists, so a
+  `defer` naming it has not been registered yet.
+- **A deferred statement may observe writes made after it was
+  registered.** That is the feature — it is how the `?.` above sees the
+  handle that line 3 was still checking — and it is also the hazard when
+  the operand is a cell, because the read happens at exit. A `defer` body
+  is not special: `operators.md`'s "a call ends the turn" applies inside
+  it, and a narrowing starts fresh there.
 
 ### Keyed restart, not auto-tracking
 

@@ -43,8 +43,8 @@ fn Recalc.evaluate(&var self, at Reference, visiting [Reference]) -> Either<Valu
 	const node = self.graph.nodes.get(at) ?? return Ok(.EMPTY)
 
 	match node.cached {
-		.SOME(hit) -> return Ok(hit)
-		.NONE -> {}
+		nil -> {}
+		hit -> return Ok(hit)
 	}
 
 	const computed = match node.formula {

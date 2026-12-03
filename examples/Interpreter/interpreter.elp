@@ -36,7 +36,10 @@ export fn evaluate(expr &Expr, env &Confined<Env>) -> Either<Value, EvalError> {
 		// MIGRATED — `?? throw E` is now `.orError(E)?`, and the shape this
 		// line *wants* is unchanged: a lookup that may miss, converted to
 		// the error this evaluator reports.
-		.NAME { of } -> Ok(env.get().lookup(of).orError(EvalError.UNBOUND { name = of })?)
+		.NAME { of } -> {
+			const bound = env.get().lookup(of) ?? return Err(EvalError.UNBOUND { name = of })
+			return Ok(bound)
+		}
 
 		.BINARY { op, left, right } -> {
 			const l = evaluate(left, env)?

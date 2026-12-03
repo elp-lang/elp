@@ -146,7 +146,7 @@ with no rule about errors and secrets anywhere in the language. That is the
 design working. An auth token in a log line is the most ordinary security
 defect there is, and elp is one unwritten sentence away from refusing it.
 
-## `?` — decided, and the objection does not reach elp
+## `?` — decided, and restricted to statement position
 
 **Decided.** This section previously read *"still not decided"* and
 recorded the objection precisely: not propagation-shorthand as a category,
@@ -198,6 +198,145 @@ That is correct, and it is the honest version of Rust's
 `.map_err(|e| ...)`. A `from` is a **lossy decision**, and that is the
 feature: `ApiError.from(HttpError)` maps status ranges onto three variants
 and discards the rest, once, in one place a reviewer can find.
+
+### Statement position only, and the guard clause this restores
+
+Decided 2026-12-03. `?` is legal only where it is **the whole of a
+statement** — the entire initialiser of a binding, or an expression
+statement on its own line. It may not appear nested inside a larger
+expression.
+
+```elp
+const settings = acquire()?              // legal — the whole initialiser
+statement.finalize()?                    // legal — whole statement, Ok discarded
+return Ok(Http.get<Content>(url)?)       // REFUSED — nested in a call
+return Http.get<Content>(url)?           // REFUSED — bind it, or return the Either
+```
+
+The third line is the common one, and it becomes two. The fourth is
+refused for a second reason worth stating: `?` yields a **payload**, so
+`return expr?` inside a function returning `Either<T, E>` is a type error
+regardless — the honest spellings are `return expr` where the error types
+already agree, or a binding where they do not. The bare-statement form
+has to stay legal because the corpus has three sightings of it
+(`Json/internal/parser.elp:98,121`, `SqliteBinding/db.elp:167`), each
+discarding a successful result and propagating the failure.
+
+The property this buys: **the lines a function can exit from are exactly
+the lines ending in `?` and the lines containing `return`.** Checking
+that an acquisition is compensated becomes reading the left margin
+rather than parsing expressions.
+
+It is also what makes this section's reversal of
+`grammar-script-notes.md` gap #3 an argument rather than a drift. That
+gap, written 2026-04-15 before any of these documents existed, reads:
+
+> **No `?` error-propagation operator.** Errors are always
+> pattern-matched explicitly. … If `?` is ever added it would be sugar
+> over an explicit match, **not a new control-flow primitive.**
+
+The admission condition in that sentence was met, and measurably: 51 of
+59 returns existential with no handler branching on identity, and
+`LinkShortener/main.elp`'s three-deep nested `match` where every arm but
+the innermost is `Err(e) -> Err(…)`. **The guard clause in the same
+sentence was not**, and the first version of this section dropped it
+without noticing. An operator that exits from *inside an expression* is a
+control-flow primitive by any reading, and that property is what produced
+the cleanup problem below, the withdrawn `errdefer`, and
+`Playhead/main.elp`'s record of two `?` sightings and two defects.
+
+Statement position restores the guard without giving up the measured
+benefit. Gap #3 is **amended, not deleted** — gap #5 (field-level `const`
+is not permitted) was already revised by `aliasing.md`, so the list is
+revisable; it had just never been revised silently before.
+
+The cost is about a dozen corpus lines, all of them the
+`return Ok(f(x)?)` shape becoming two lines.
+
+### `?` works on `Optional<T>` too, and the tuple binding is refused
+
+`expr?` on an `Optional<T>`, in a function returning `Optional<_>`,
+yields the payload and returns `nil` early. It is the same operator; the
+enclosing return type decides which sum is being propagated.
+
+What it does not do is cross between the two. An `Optional` in a function
+returning `Either<_, E>` has no error value to propagate, so somebody has
+to name one, and the house spelling is the corpus's own:
+
+```elp
+const settings = settingsSlot ?? return Err(.NO_SETTINGS)
+```
+
+**Go's `v, err :=` shape is refused, and the reason is the type system.**
+It was raised as the escape hatch that would make `?` safe by forcing
+every binding to name the error:
+
+```elp
+const _, err = self.outbox.claim(id)    // REFUSED
+```
+
+`Either<T, E>` is a **sum** — exactly one side is inhabited. `(T, E)` is
+a **product** — both are. Destructuring the sum into the product
+manufactures a value that does not exist, which is precisely Go's
+zero-valued `v` sitting there when `err != nil`, and the bug is reading
+it. This document exists to make an error's *identity* decide what the
+program does; a product binding discards the type system's proof that
+anyone looked.
+
+What Go's shape genuinely buys is worth keeping: **the error is named at
+the call site, in the binding, every time.** The `match` binding buys
+exactly that without the product type, and it is already the corpus's
+form.
+
+**And `??` cannot be the escape hatch for an `Either`.** The asymmetry is
+in the types rather than the design: `??` works on `Optional` because
+`nil` carries nothing, so a bare right-hand side suffices. `Err(e)`
+carries something that must be **named**, so the escape hatch for an
+`Either` has to bind — which is `match`.
+
+### The acquisition idiom, which is what actually fixes the leak
+
+Choosing `?` over the longhand neither creates nor cures the leak
+described below, and an earlier draft of this section implied it did.
+`Playhead`'s `AudioDriver.started` returns `Either<Self, AudioError>`, so
+its `Optional` handles need an error named either way and the exit lands
+on the same line either way.
+
+What fixes it is the **order of three lines**:
+
+```elp
+var settingsSlot = new_fluid_settings()
+defer settingsSlot?.release()
+const settings = settingsSlot ?? return Err(.NO_SETTINGS)
+```
+
+The cleanup is registered **before any exit point exists**, so it cannot
+fall out of sync as error paths are added — which is the failure
+`Recovery/sync.elp` documents as five hand-written restores and *"the
+fourth developer to add an error path forgets one"*. The leak stops being
+lint-detectable and becomes unspellable.
+
+Three decisions elsewhere each pull their weight here: `?.`, so the
+cleanup is a no-op when the acquisition failed; `??` with a diverging
+right-hand side, so the error is named on the line (both `operators.md`);
+and `defer` reading its operands **at scope exit** rather than at
+registration (`reactivity.md`), without which line 2 captures nil.
+
+Contrast what it replaces, which is `Playhead/main.elp:61,63` before this
+round:
+
+```elp
+const settings = settingsSlot.orError(.NO_SETTINGS)?
+const synth = new_fluid_synth(&settings).orError(.NO_SYNTH)?   // leaks settings
+```
+
+Two sightings, and the second is the leak that file's own GAP 4 note
+describes. `.orError(E)?` says in two steps through a stdlib call what
+`?? return Err(E)` says in one, and it is **no longer the default**. It
+has no remaining customer in the corpus after this migration; the
+deletion is flagged rather than taken, because `Optional<T>` to
+`Either<T, E>` stays a legitimate conversion for a value somebody wants
+to *hold* rather than propagate immediately.
 
 ### The cleanup problem `?` creates, and why it is not a new keyword
 
