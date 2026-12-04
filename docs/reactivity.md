@@ -433,6 +433,43 @@ And it does **not** make `commit` unnecessary (`error-handling.md`): an
 unpolled cancellation still unwinds mid-mutation, so copy-and-swap is
 still what gives the strong guarantee there.
 
+#### Open: a poll invalidates a cell narrowing
+
+`cancelled()` is a **call**, and `operators.md` holds that an in-place
+narrowing of a cell survives only until the first call in the narrowed
+scope, because this document rejected function colouring and so any call
+may be a yield point. Which makes this currently illegal, and for a reason
+no reader would predict from either document:
+
+```elp
+if post != nil {
+	if cancelled() { break }
+	Text(post.title)          // the narrowing of post died on the line above
+}
+```
+
+Three candidates, **none decided**, because the obvious one is unavailable:
+
+1. **Exempt known-non-yielding stdlib intrinsics.** `cancelled()` reads one
+   flag on the current coroutine; the compiler knows it directly, so no
+   user-facing marking is needed for this case. Smallest change, and it
+   leaves the general question alone.
+2. **Exempt `nonsuspending` calls**, which is what that property means.
+   Proposed on 2026-12-03 and **withdrawn the same day**: `functions.md`
+   now records that `nonsuspending` was never ratified, and resting a
+   safety relaxation on an unratified marking is the wrong order.
+3. **Change nothing** and accept that a poll kills narrowings around it.
+   Sound, surprising, and at least diagnosable — *"the narrowing of `post`
+   is invalidated by the call to `cancelled()` on line N; bind it with
+   `match` instead"* is the diagnostic `operators.md` already specifies for
+   the general case.
+
+Worth noting the defect is **older than the poll**. `operators.md` never
+learned about `nonsuspending` at all — the word does not appear in that
+file — so its narrowing rule has been stricter than the language can
+justify since the property landed. `cancelled()` is the first customer to
+make it visible, not the cause.
+
 #### What it rules out
 
 `pure` bodies cannot call it, because it reads ambient runtime state —

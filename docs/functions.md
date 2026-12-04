@@ -429,7 +429,39 @@ and the honest move at that point is to design one rather than add a third
 keyword. That decision is not made here; it is recorded so the next person
 to want a body property knows they are the one who tips it.
 
-### `nonsuspending`, ratified — and it was already owed
+### `nonsuspending` — derived, owed, and **never ratified**
+
+**Provenance, recorded 2026-12-04 after the decision-maker asked where this
+keyword came from.** This header read *"`nonsuspending`, ratified"*. Nobody
+ratified it. It was added on 2026-11-20 across two commits of this
+collaboration and written up as settled, which is the same process failure
+that let `with ... as x { }` survive eleven days — and the word is removed
+rather than defended.
+
+What is different, and it is most of the case for keeping the keyword: the
+**need** was derived rather than borrowed. `aliasing.md` had already written
+the requirement and this document had already queued it with a date on it
+(below); two probes found a real defect; the closed set already existed as
+three prohibitions written for deadlock prevention and turned out to be
+exactly the list of yield points; and it passes the admission test, which
+refuses two of the four candidates. None of that is precedent-shopping,
+which is what the test exists to catch.
+
+What is wrong with it anyway, in this document's own words four paragraphs
+above: two properties *"was not an algebra and a third was the moment to
+reconsider"*. The third arrived and the reconsideration was answered with a
+test rather than an algebra — *"the cost this section warned about and then
+paid without arguing"* — and the test was *"written after the fact"*. So
+the open question is not the spelling. It is whether this is the point where
+three closed sets that provably do not nest become **one mechanism with a
+parameter**, which is what the evidence below argues and what the record has
+not acted on.
+
+Until that is decided, nothing new should be built on the keyword. One
+attempt already was and is withdrawn: a proposal to relax `operators.md`'s
+cell-narrowing rule to exempt `nonsuspending` calls, which would have rested
+a *safety* relaxation on an unratified marking.
+
 
 The queued candidate turned out to be the remediation for the most serious
 finding in the corpus, which is why it is decided here rather than deferred.
