@@ -429,11 +429,12 @@ and the honest move at that point is to design one rather than add a third
 keyword. That decision is not made here; it is recorded so the next person
 to want a body property knows they are the one who tips it.
 
-### `nonsuspending` — derived, owed, and **never ratified**
+### `nonsuspending` — derived, owed, and ratified fourteen days late
 
 **Provenance, recorded 2026-12-04 after the decision-maker asked where this
-keyword came from.** This header read *"`nonsuspending`, ratified"*. Nobody
-ratified it. It was added on 2026-11-20 across two commits of this
+keyword came from, and left in place after the ratification arrived on
+2026-12-09.** This header read *"`nonsuspending`, ratified"* on the day it
+landed. Nobody had ratified it. It was added on 2026-11-20 across two commits of this
 collaboration and written up as settled, which is the same process failure
 that let `with ... as x { }` survive eleven days — and the word is removed
 rather than defended.
@@ -461,6 +462,41 @@ Until that is decided, nothing new should be built on the keyword. One
 attempt already was and is withdrawn: a proposal to relax `operators.md`'s
 cell-narrowing rule to exempt `nonsuspending` calls, which would have rested
 a *safety* relaxation on an unratified marking.
+
+#### Decided 2026-12-09: three keywords, and the algebra is an internal one
+
+Keywords. What settled it was re-reading the
+sentence this section leans on. *"Instances of one mechanism rather than
+three special cases"* is a claim about the **checker** — one algorithm,
+`check(body, forbiddenSet)`, over three named sets — not about the surface.
+Reading it as a debt owed to an effect system was over-reading it, and the
+over-reading is mine.
+
+An effect algebra was priced and refused on four counts, in descending order
+of how much they cost: it requires enumerating the primitive effects
+closed-world over everything the standard library and FFI can ever do, which
+converts the admission test's first question from a per-property exercise
+into a one-time global commitment; it requires effect polymorphism on every
+higher-order signature (`Array.map` is pure iff its function is, and saying
+so costs a row in every generic signature) or it reproduces Rust's `const
+fn` duplication; it degrades a diagnostic from *"this body allocates on line
+12"* to lattice membership; and no mainstream language ships one — Koka, Eff
+and Unison are the precedent, and adopting a mechanism *because it is
+elegant* is the same failure as adopting one because Zig has it, which is
+what the admission test exists to refuse. There is also no lowering target on
+any of the five platforms, so the entire cost would land in the checker and
+the error messages.
+
+What the algebra would have bought is **inference**, which would have
+dissolved most of the viral-marking cost recorded below. That is a real loss
+and it is recorded as one. It is affordable because the set is not growing:
+two candidates have arrived since the test was written and it refused both,
+so a mechanism built to accommodate growth would be accommodating growth
+that is not happening. Revisit if a fourth property passes.
+
+Three things fall out, two of them cheap and one load-bearing: juxtaposition
+with union semantics, the alphabetical surface order, and closure
+inheritance with its lint. All three are below.
 
 
 The queued candidate turned out to be the remediation for the most serious
@@ -564,6 +600,118 @@ want of candidates. The next one to arrive gets the four questions, and if
 it passes, three keywords becoming four is a smaller problem than a
 mechanism nobody can say no to.
 
+### Juxtaposition, and why the order cannot mean anything
+
+**Decided 2026-12-09.** A body may declare more than one property, written
+side by side, and the properties are already a juxtaposed list because
+`export realtime fn` is one:
+
+```elp
+nonsuspending realtime fn applyGeneration(&var r RenderState, to int)
+```
+
+The checked meaning is the **union of the forbidden sets**. Declaring both
+forbids everything either forbids, which is strictly more than either alone
+— `realtime` forbids a blocking `@external` call that `nonsuspending`
+permits, and `nonsuspending` forbids a channel receive that `realtime`
+would also refuse — so the union is not a rounding of one toward the other.
+
+Set union is commutative, so `nonsuspending realtime` and `realtime
+nonsuspending` are the same declaration. That answers the question the
+decision-maker asked — priority list or order rule — with the second: **there
+is no priority, and no order carries a difference.** This is forced rather
+than chosen, and the reason is worth stating, because a reader will expect a
+precedence table the way `operators.md` has one. A precedence table exists
+where combining two things produces a *third* meaning that depends on which
+was applied first. Forbidding is not like that. A body either performs a
+forbidden operation or it does not, and which of two overlapping lists named
+it first is not a fact about the body.
+
+**And the decisive site has no order at all.** `examples/Playhead`'s
+`sequencer.elp:221` passes a closure to `Confined<T>.update` from inside a
+`realtime fn`. The closure needs `nonsuspending` because the parameter type
+says so, and `realtime` because it runs synchronously on the audio thread
+inside the deadline — two properties arriving by two different mechanisms,
+one contextual and one lexical, meeting at a closure that spells **neither**.
+There is no source order to canonicalise there, which is why
+order-insignificance has to be a rule about the semantics rather than a
+convention about the surface.
+
+#### The surface order is alphabetical, and that is not laziness
+
+Order carries no meaning, which leaves a choice between free order and a
+canonical one. Canonical, enforced by the formatter and not by the checker:
+free order means the corpus drifts into four spellings of one declaration and
+a reader loses the ability to pattern-match a signature at a glance.
+
+The canonical order is **alphabetical** — `nonsuspending pure realtime` —
+and the reason is the non-nesting. Any hand-picked order (weakest first,
+most-restrictive first, oldest first) implies a hierarchy, and
+*"`pure` and `realtime` are not nested"* below says there isn't one. An
+alphabetical list is the only order that declines to imply a ranking, and it
+is the only one that still works when a fourth property arrives without
+anybody maintaining a table. Choosing it *because* it carries no information
+is the point.
+
+### A closure inherits the properties of the body it runs in
+
+The rule below is the one thing in this section that is load-bearing rather
+than tidy, because without it `sequencer.elp` has an unchecked `realtime`
+closure in it right now — and the comment above that call argues only that
+`update` is realtime-legal (true: a `Confined<T>` is an `Rc<RefCell<T>>`, no
+lock, no allocation), which is a claim about the *call* and not about the
+closure body. Nothing today stops that body allocating.
+
+So rule 7 below: **a closure literal lexically inside a body with property
+P, and called within it, carries P.** It extends rule 4 rather than
+competing with it. Rule 4 has the *position* supply the expectation, and the
+position supplies only what the parameter type names — `update`'s parameter
+names `nonsuspending` and cannot name `realtime`, because whether the caller
+is real-time is not `update`'s business. So the two properties arrive from
+the two places each is known, and the closure is checked against their
+union.
+
+**Over-restriction is the cost, and it is the safe direction.** A closure
+that `update` stored and ran later off the audio thread would inherit
+`realtime` and be forbidden things it could safely do. That is a false
+positive, not a hole — inheriting a restriction is always sound, only
+sometimes unnecessary. This matters because it is the reason the rule needs
+no escape analysis: the obvious worry is that "called within it" is
+undecidable, since this document already states that **a function type
+carries no capture information, and should not**, so no signature can promise
+a closure will not be stored. It does not need to. The undecidable case
+fails toward strictness, so the rule is writable without the guarantee that
+cannot be had. No corpus program pays the over-restriction yet; the opt-out
+gets designed when one does.
+
+#### The lint, and why it can be switched off
+
+`sequencer.elp:221` read `fn (&var r)` until this decision migrated it, and a
+reader of that line could not see that its body is checked under two
+properties. So a lint — `implicit_body_property`, warning by default — asks
+for the inherited set to be written out, which is what that file now does:
+
+```elp
+self.render.update(nonsuspending realtime fn (&var r) {
+	r.cursor     = bufferEnd
+	r.wasPlaying = true
+})
+```
+
+Two constraints on it, and the first is what makes the switch legitimate:
+
+1. **The lint cannot change what is checked.** The properties apply whether
+   or not they are written. If turning the lint off relaxed the check, it
+   would not be a lint, it would be a safety flag with a lint's name — and
+   `operators.md`'s narrowing rule is the standing reminder of how that goes
+   wrong. Advisory means advisory, which is exactly why it is allowed to be
+   configured off once a codebase stops needing the reminder.
+2. **It asks for all of the set or none of it.** A closure written
+   `nonsuspending fn (&var r)` inside a `realtime` body is the worst of the
+   three states: it reads as a complete declaration and is not one, so it
+   actively misinforms where the bare closure merely omits. Partial spelling
+   is the thing the lint exists to catch, not a halfway credit.
+
 ### One inconsistency this leaves, and it is mine
 
 `realtime` is now spelled two ways: as a modifier, `realtime fn
@@ -618,6 +766,11 @@ reactivity round rather than squeezed in front of it.
    in the register `aliasing.md` reserves for `Sendable` on a foreign
    type — affordable there because it is load-bearing, and here it is
    not: no corpus program wants a `pure` C call. Revisit when one does.
+7. **A closure inherits the body properties of the scope it runs in**, and
+   is checked against the union of those and whatever its expected type
+   names. Rule 4 covers what the position knows; this covers what only the
+   enclosing body knows. See *"A closure inherits the properties of the body
+   it runs in"* above for the cost and why it needs no escape analysis.
 
 ### The closed set — what makes a body impure
 

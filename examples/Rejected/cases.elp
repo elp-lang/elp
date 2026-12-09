@@ -216,23 +216,43 @@ realtime fn case10(frames int) -> int {
 	return label.length()
 }
 
-// ── 11. UNFINISHED — a transform reaching a second lock ──────────────────────
+// ── 11. REFUSED — a transform reaching a second lock ─────────────────────────
 // RULE     `aliasing.md`: a `Synchronized` transform must not `background`,
-//          receive from a channel, or reach into another `Synchronized`.
+//          receive from a channel, or reach into another `Synchronized` —
+//          spelled `nonsuspending` since 2026-11-20, which is what turned this
+//          from a prose rule into a check.
 // WANTED   To combine two counters, which is the most natural thing to do with
 //          two counters.
 // WHY      Lock ordering. Two transforms taking the same two locks in opposite
 //          orders deadlock, and `operators.md` makes yield points invisible so
 //          there is nothing in the source to see it coming.
-// SAYS     — **cannot be written.** The rule is "a restriction on a body by
-//          position" and `aliasing.md` records that it has **no mechanism**:
+// SAYS     — **this is now caught, and the entry was stale for nineteen days.**
+//          It read: *"cannot be written. The rule is 'a restriction on a body
+//          by position' and `aliasing.md` records that it has no mechanism:
 //          `pure` was the candidate and `examples/Interpreter` FINDING 8 ruled
-//          it out. A message needs something to point at, and the body
-//          property that would catch this is the queued third one.
+//          it out … the body property that would catch this is the queued
+//          third one."*
+//
+//          The queued third one landed on 2026-11-20 as `nonsuspending`, and
+//          *"no lock acquisition"* is a member of its closed set. So
+//          `Synchronized<T>.update(nonsuspending fn (&var T) -> R)` refuses
+//          `b.read(…)` in the body below, by reading `read`'s signature and
+//          nothing else — the diagnostic points at the inner call rather than
+//          at the deadlock that would have followed it.
+//
+//          RESOLVED 2026-12-09, found while ratifying the keyword rather than
+//          when the keyword landed — which is the same defect as
+//          `operators.md` never having contained the word. A property that
+//          arrives without a pass over the sites that asked for it leaves its
+//          own customers reading that it does not exist.
 // INSTEAD  Read `b` before opening `a`'s transform — which is
 //          `examples/Ledger` FINDING 2's validate-then-apply, arriving from a
-//          third direction.
+//          third direction. Unchanged, and now enforced rather than advised.
 fn case11(a &Synchronized<int>, b &Synchronized<int>) {
+	// Refused: `b.read` acquires a lock and the transform is `nonsuspending`.
+	// The marking is inherited from `update`'s parameter type, so the closure
+	// spells nothing and is still checked — `implicit_body_property` is the
+	// lint that would ask for it to be written out.
 	a.update(fn (&var x) {
 		x += b.read(fn (y) { return *y })
 	})
@@ -259,23 +279,40 @@ export object Mixed {
 
 Mixed implements Copy
 
-// ── 13. UNCAUGHT — cancellation unwinding a transform ────────────────────────
-// RULE     none.
+// ── 13. REFUSED — cancellation unwinding a transform ─────────────────────────
+// RULE     `functions.md`: a transform is `nonsuspending`, and a
+//          `nonsuspending` body may call only `nonsuspending` functions.
 // WANTED   An ordinary read-modify-write that happens to call something slow.
 // WHY      `reactivity.md` makes cancellation cooperative: it lands at the next
 //          yield point and unwinds the stack. A transform may call anything, so
 //          it may yield. The unwind leaves `lines` with "start" and no "end".
-// SAYS     — nothing. There is no failure path on the page, so there is no
-//          line to attach a message to, and all three candidate answers to the
-//          partial-write defect in `aliasing.md` are about failures the author
-//          *wrote*.
-// INSTEAD  — nothing. This is the one pair `examples/Dashboard` classed as
-//          **unsound** rather than as a gap or a bad program: it cannot be
-//          written correctly today.
+// SAYS     — **`slowNetworkThing` is not `nonsuspending`**, pointing at the
+//          call on the middle line. The entry read *"nothing. There is no
+//          failure path on the page, so there is no line to attach a message
+//          to"*, and that was the correct reading of the problem and the wrong
+//          prediction about the fix: the answer was not to find a line for a
+//          failure, it was to make the suspension unspellable, so the message
+//          lands on the call that would have suspended and no failure path is
+//          needed.
+//
+//          RESOLVED 2026-12-09. This case is the finding `nonsuspending` was
+//          derived *from* — `functions.md` cites it by name — and it sat
+//          UNCAUGHT for nineteen days after the property that catches it
+//          landed. Found while ratifying the keyword, alongside case 11 and
+//          `operators.md`. Three stale sites from one missing pass is the
+//          evidence that deriving a property and discharging its customers are
+//          two jobs, and the second one has no prompt.
+// INSTEAD  Compute before the transform and write inside it — `examples/Ledger`
+//          FINDING 2's validate-then-apply, which `examples/Dashboard`'s
+//          `render(path)` reaches by the same route. The pair `Dashboard`
+//          classed as **unsound** rather than as a gap is discharged, and it
+//          is the only one that ever was.
 fn case13(state &Synchronized<Doc>, from int) {
+	// The closure is `nonsuspending` by inheritance from `update`'s parameter
+	// type, so the middle line is the error and the two appends are fine.
 	state.update(fn (&var doc) {
 		doc.lines.append("start")
-		slowNetworkThing(from)       // yields; cancellation lands here
+		slowNetworkThing(from)       // refused: not `nonsuspending`
 		doc.lines.append("end")
 	})
 }
@@ -290,10 +327,20 @@ fn slowNetworkThing(n int) {}
 //          `reactivity.md` gives a frame budget. Nothing is unsound; the
 //          program is just janky under load, which is the hardest class of bug
 //          to attribute.
-// SAYS     — nothing today. It should be a **lint** rather than an error,
+// SAYS     — nothing today, and nothing is now the settled answer rather than
+//          a pending one. It should be a **lint** rather than an error,
 //          because the same call is correct off the cell thread: something
 //          like "`read` takes a lock, and this runs on the cell thread".
-//          Naming it needs the thread-affinity body property.
+//
+//          This entry read *"naming it needs the thread-affinity body
+//          property"*, and on 2026-12-04 the admission test **refused** that
+//          property: thread affinity is not a restriction on a body, it is an
+//          obligation on callers, and it propagates the other way — every
+//          caller must itself be on that thread. So the thing this case was
+//          waiting for is not coming, and what it actually needs is a
+//          mechanism for a property of a *call*, which the language does not
+//          have and has not costed. Amended 2026-12-09; the case is unchanged
+//          and only its forward reference was wrong.
 // INSTEAD  Read the `Published<T>` copy, which is what it is for.
 fn case14(counts &Synchronized<int>) -> int {
 	return counts.read(fn (n) { return *n })
