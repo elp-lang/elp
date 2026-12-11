@@ -250,12 +250,57 @@ reactive cell, a `Binding<T>` and a `Confined<T>` never conform, so a
 shared state.
 
 **A function type carries no capture information**, and should not —
-`fn(int)` says nothing about whether the value behind it may cross a
-thread. So thread-eligibility is a property of a *value*, not something
-a signature can promise, and `examples/Buffer`'s `Hooks` is the shape
-where that matters: an ordinary-looking pair of callbacks that cannot
-cross `background`, with the error landing wherever someone eventually
-tries.
+`fn(int)` says nothing about *which* values the function closed over. That
+much is unchanged and is right: a capture list in a signature would make
+every refactor of a closure body a breaking API change.
+
+#### But it may carry a tier, and `examples/Buffer` is why
+
+**Amended 2026-12-11.** This section used to continue: *"so
+thread-eligibility is a property of a value, not something a signature can
+promise, and `examples/Buffer`'s `Hooks` is the shape where that matters:
+an ordinary-looking pair of callbacks that cannot cross `background`, with
+the error landing wherever someone eventually tries."* The observation was
+right and the conclusion did not follow.
+
+`aliasing.md` makes `Sendable` **declared rather than derived**, and
+field-wise conformance propagates it: `Style` holds a `Confined` → `Cell`
+holds a `Style` → `Row` → `Sheet`, none are `Sendable`, and the diagnostic
+names the chain. That machinery stops dead at a function field, because
+`fn(int)` has no tier for the field-wise walk to read. So `Hooks
+implements Sendable` can be neither soundly accepted nor soundly refused —
+it depends on which closures someone assigns — and the declaration scheme
+has a hole exactly where callbacks are collected into a type.
+
+So a function type may be written with a tier, which is a **requirement on
+what may be assigned**, not a description of what was captured:
+
+```elp
+export object Hooks {
+	const onIndent  Sendable fn(int),
+	const onOutdent Sendable fn(int),
+}
+
+Hooks implements Sendable
+```
+
+A closure literal assigned to a `Sendable fn(int)` is checked the way
+every closure already is — `Sendable` iff every capture is — so
+`View.hooks` capturing a `Confined` is refused **at the closure literal**,
+where the capture is written, rather than at whatever `background(fn {
+hooks.onIndent(0) })` site someone writes nineteen lines or nine files
+later. Field-wise conformance then terminates, and `Hooks implements
+Sendable` means something.
+
+This is the same move as `nonsuspending fn (&var T) -> R`: a function type
+carrying a *restriction* it will hold its assignees to. The rule that
+survives is the narrow one — **no capture list in a signature** — and the
+one that is withdrawn is the broad gloss that thread-eligibility therefore
+cannot appear in a type at all. It can; it just cannot name names.
+
+Unmarked stays unmarked. `fn(int)` promises nothing, takes anything, and a
+type holding one cannot declare `Sendable` — which is the honest default
+and what every corpus callback field means today.
 
 Two capture questions the probes raised are still open, and both are in
 `examples/Undo`: a capture that outlives its frame, and one value

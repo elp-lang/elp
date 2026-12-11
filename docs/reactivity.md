@@ -934,19 +934,19 @@ The lifecycle, in order:
    itself is syntax exploration rather than a committed design.)
 
 
-2. **Crossing component boundaries — prop drilling.** References do not
-   solve it: the parameter is still written at every hop. The answer is
-   scoped injection, and two ad-hoc instances already exist — the
-   `defaults` category (`App(textStyle = body)`) and the macro that
-   injects `{state, dispatch}`. Generalising them into one `context`
-   declaration would be a consolidation rather than an addition, but the
-   edges are sharp: injected values must be *shareable* (a cell or a
-   `Copy` value — never a move-only owned value), keying needs a
-   declaration form to avoid type collisions, lookup should require a
-   default so it is total and cannot fail at runtime, and a writable
-   context is a back door to exactly the shared mutable state the
-   no-globals rule exists to prevent. The mitigation is read-only state
-   plus an explicit write capability.
+2. ~~**Crossing component boundaries — prop drilling.**~~ **Designed
+   2026-12-11, and it owes a probe before it is ratified** — see
+   "`context`" below. The entry read: *"References do not solve it: the
+   parameter is still written at every hop. The answer is scoped
+   injection, and two ad-hoc instances already exist … injected values
+   must be shareable (a cell or a `Copy` value — never a move-only owned
+   value), keying needs a declaration form to avoid type collisions,
+   lookup should require a default so it is total and cannot fail at
+   runtime, and a writable context is a back door to exactly the shared
+   mutable state the no-globals rule exists to prevent. The mitigation is
+   read-only state plus an explicit write capability."* Every edge named
+   there survives. What the entry did not know is that the mitigation it
+   proposed was unspellable at the time.
 
 3. ~~**A blocking iterator protocol.**~~ **Resolved** by
    `collections.md`, once generic interfaces were designed in
@@ -955,6 +955,132 @@ The lifecycle, in order:
    `Map`, ranges and channels. A channel's iterator blocks in `next()`
    and returns `nil` on close, which is what made "`for` over a channel
    is the same `for`" true rather than aspirational.
+
+## `context` — scoped injection, and the thread boundary comes free
+
+**Designed 2026-12-11, not ratified: it owes a probe.** Prompted by the
+question *"in React I would make this a context object"*, asked about a
+counter mutated by a button deep in the tree and a reset further up. The
+design below is a consolidation of two things the corpus already does, plus
+one amendment to `functions.md` that it turned out to require.
+
+### The declaration is a type, which is the whole trick
+
+```elp
+context Counter {
+	const value     Published<int>,
+	const increment nonsuspending Sendable fn(),
+}
+```
+
+A `context` is an **object declaration with a lookup rule**, not a new kind
+of value. Everything it needs follows from that:
+
+| the edge open question 2 named | what answers it |
+|---|---|
+| injected values must be shareable | field types, checked as any object's are |
+| keying needs a declaration form | the declaration **is** the key; `Counter` is one type and cannot collide |
+| lookup must be total | a `context` declares defaults like any object initialiser, so `use Counter` cannot fail |
+| a writable context is a back door | the fields say which half is which — a read endpoint and a named capability, never a cell |
+
+`use Counter` reads the nearest enclosing provider, `Counter { … }` in
+markup provides one. Neither needs new checking: provision is construction
+and lookup is a field read.
+
+### Read-only state plus a write capability, and now it is spellable
+
+Open question 2 already prescribed *"read-only state plus an explicit write
+capability"*. It could not have been written when it was proposed, and that
+is the part worth recording. A capability is a closure in a field, and
+`examples/Buffer`'s `Hooks` is that exact shape — two callbacks in an
+object — carrying a gap that said *"these closures are not `Sendable` and
+nothing says so at the declaration"*.
+
+`aliasing.md` makes `Sendable` declared rather than derived and lets
+field-wise conformance propagate it, but that walk **stops dead at a
+function field**, because `fn()` has no tier to read. So a context full of
+capabilities could be neither accepted nor refused as `Sendable`: it
+depended on which closures were assigned, and the error landed at whatever
+`background` site someone eventually wrote. A context is `Hooks` with a
+tree-sized blast radius, so the gap had to be closed first — which is why
+`functions.md` now lets a function type carry a tier (`Sendable fn()`), a
+requirement on assignees rather than a capture list.
+
+With that in place the capability is checked where it is written, and the
+context's own conformance means something.
+
+### The thread boundary needs no rule, which is the good part
+
+The motivating program had a reset in a real-time context, and the question
+was whether one `increment` gets constrained by its furthest caller or
+duplicated. Neither, and the mechanism that decides it is one already
+present:
+
+- A **UI context** holding the cell and its capability is not `Sendable`,
+  because the capability captures a non-`Sendable` cell. Both buttons in the
+  tree share it; prop drilling is gone; no body property is involved,
+  because neither button is real-time.
+- A **context a real-time body can reach** must be `Sendable`, so
+  field-wise conformance admits only `Atomic<T>`, a `Published<T>` reader,
+  and `Copy` values. Those are precisely the request/apply primitives.
+
+So the deadline side cannot be handed a write capability over component
+state, and the refusal is **field-wise `Sendable` at the context
+declaration** — not a body property, not a new rule, and located where
+somebody can read it. `examples/Playhead` already has the shape this forces:
+`transport Atomic<Transport>` carrying a generation counter, written by the
+control thread, compared against `render.appliedGeneration` by the audio
+body, which applies the change on its own terms. That is a reset button, and
+it never shares a function with the audio thread at all.
+
+The original worry dissolves rather than being answered: with the state in a
+context, the two callers are not calling the same thing.
+
+### Capability narrowness is not a style preference
+
+One rule, and it is the load-bearing one:
+
+**A capability does the write and nothing else.**
+
+Not advice. A capability wide enough to compute before it writes cannot be
+`nonsuspending`, so it cannot be called from inside a transform — and a
+capability over `Confined` or `Synchronized` state is always called from
+inside a transform. `examples/Dashboard` is the proof and paid for it:
+`counts.update(fn (&var p) { match render(path) { … } })` held the lock
+across a whole page render, and `nonsuspending` refuses it. The fix is
+`const outcome = render(path)` above the transform — which is
+`examples/Ledger` FINDING 2's validate-then-apply arriving for the fourth
+time, and the fourth time is when it stops being a pattern and becomes the
+rule.
+
+Worth noting what the property bought there rather than cost: the narrow
+version renders outside the lock, so two workers render concurrently, which
+was the entire point of a pool. The restriction did not make that program
+slower. It made the faster version the only legal one.
+
+### What a probe has to find out
+
+Not ratified, and `docs/README.md`'s workflow says why: no corpus entry
+declares a `context` yet. The two ad-hoc instances being generalised — the
+`defaults` category (`App(textStyle = body)`) and the macro injecting
+`{state, dispatch}` — are both read-only, so neither exercises the
+capability half, which is where every sharp edge is. A probe needs:
+
+1. **A tree deep enough that drilling is the pain**, with two writers at
+   different depths. `examples/Expenses` and `examples/Undo` are the
+   candidates; `Undo` already has the harder version, since an undo stack is
+   written from a toolbar and from editing surfaces.
+2. **Whether nearest-ancestor-wins needs a diagnostic.** Shadowing a
+   context silently is React's worst failure mode and `error-handling.md`'s
+   `RecoveryBoundary` already chose nearest-ancestor-wins for a different
+   construct, so the precedent exists and its cost has not been measured
+   twice.
+3. **Whether `use` in a `pure fn` is refused.** It reads ambient state, so
+   it must be — `cancelled()` is refused for the same reason — but nothing
+   says so yet.
+4. **Whether a context may hold a `Binding<T>`.** It is the obvious thing a
+   form wants and it is a writable alias, which is the back door open
+   question 2 warned about wearing a sanctioned name.
 
 ## Corpus bug
 

@@ -83,28 +83,53 @@ export fn Pool.started(workers int, total int) -> Self {
 					.STOP -> break
 
 					.RENDER { path } -> {
-						// FINDING 3 — and this is the damning one.
+						// FINDING 3 — RESOLVED 2026-12-11, and it was the
+						// damning one.
 						//
-						// `render` can fail and can **yield**, because
-						// nothing stops a transform calling something that
-						// does. `reactivity.md` makes cancellation
-						// cooperative: it takes effect at the next yield
-						// point and unwinds the stack.
-						//
-						// So a cancellation can land **inside** this
+						// It read: *"`render` can fail and can **yield**,
+						// because nothing stops a transform calling something
+						// that does … a cancellation can land **inside** this
 						// transform, unwind out of it, and leave `Progress`
-						// half-written — `done` incremented, `failed` not.
-						// `aliasing.md` records that a failing transform
-						// leaves a partial write and offers three answers;
-						// none of them is about cancellation, which arrives
-						// without a failure path and without anything on the
-						// page to see.
-						//
+						// half-written — `done` incremented, `failed` not …
 						// The transform's guarantee was that its critical
 						// section is *syntactically* total. Cancellation is
-						// precisely a non-syntactic exit.
+						// precisely a non-syntactic exit."*
+						//
+						// Every word of the diagnosis holds. What is wrong is
+						// the premise in the first clause: **something does
+						// now stop a transform calling something that
+						// yields.** `functions.md` makes the transform's
+						// parameter `nonsuspending fn (&var T) -> R`, and
+						// `render` is not `nonsuspending`, so the old body
+						// below is refused at the `render(path)` call.
+						//
+						// This finding is one of the two `nonsuspending` was
+						// derived *from* — `functions.md` names it and
+						// `examples/Rejected` case 13 by name — and it sat
+						// unresolved for twenty-one days after the property
+						// landed, found on the third pass over the property's
+						// own customers. Fourth of five such sites; the
+						// ledger carries the process gap.
+						//
+						// MIGRATED to compute-then-write, which is the fix
+						// `functions.md` already names for exactly this call:
+						// *"compute before the transform and write inside
+						// it"*. The transform is now three lines that cannot
+						// suspend, and the critical section is total again
+						// because there is nothing in it to unwind through.
+						//
+						// Note what this costs and what it does not. The
+						// render happens outside the lock, so two workers can
+						// render concurrently — which was always the point of
+						// a pool — and the counter is touched for as long as
+						// it takes to add one. The old shape held the lock
+						// across a whole page render. The property did not
+						// make this slower; it made the faster version the
+						// only legal one.
+						const outcome = render(path)
+
 						counts.update(fn (&var p) {
-							match render(path) {
+							match outcome {
 								Ok(_)  -> p.done += 1
 								Err(_) -> p.failed += 1
 							}

@@ -103,19 +103,50 @@ export fn View.hooks(&self) -> Hooks {
 	}
 }
 
-// REMAINING GAP — these closures are not `Sendable` and nothing says so at
-// the declaration.
+// REMAINING GAP — RESOLVED 2026-12-11, and the resolution was a hole in the
+// declaration scheme rather than anything about this file.
 //
-// `Hooks` holds two closures that captured a `Confined`, so neither may
-// cross `background`. Conformance is field-wise, so the compiler knows; the
-// error surfaces at whatever `background(fn { hooks.onIndent(0) })` site
-// someone eventually writes, not here.
+// The gap read: *"these closures are not `Sendable` and nothing says so at
+// the declaration … `Hooks` holds two closures that captured a `Confined`, so
+// neither may cross `background`. Conformance is field-wise, so the compiler
+// knows; the error surfaces at whatever `background(fn { hooks.onIndent(0) })`
+// site someone eventually writes, not here. That is the right place for the
+// error, but `Hooks` still reads as an ordinary pair of callbacks."*
 //
-// That is the right place for the error, but `Hooks` still reads as an
-// ordinary pair of callbacks. `functions.md`'s `fn(int)` spelling carries no
-// capture information at all, which is correct — a function type should not
-// — and it means thread-eligibility is a whole-program property of a value
-// rather than something a signature can promise. Worth knowing before
-// callbacks get stored across thread boundaries.
+// Two corrections, and the second is the design change.
+//
+// **It is not the right place for the error.** It is the only available
+// place, which is a different claim, and conceding it was what stopped the
+// investigation.
+//
+// **"The compiler knows" was wrong.** `aliasing.md` makes `Sendable`
+// *declared rather than derived* and lets field-wise conformance propagate
+// it — `Style` → `Cell` → `Row` → `Sheet`, with the diagnostic naming the
+// chain. That walk stops dead here, because `fn(int)` has no tier to read.
+// So `Hooks implements Sendable` could be neither accepted nor refused: it
+// depends on which closures get assigned. The compiler knew nothing; it
+// could not even be asked.
+//
+// `functions.md` now lets a function *type* carry a tier — a requirement on
+// what may be assigned, not a capture list:
+//
+//     export object Hooks {
+//         const onIndent  Sendable fn(int),
+//         const onOutdent Sendable fn(int),
+//     }
+//
+//     Hooks implements Sendable
+//
+// Then the two closure literals above are refused where they are written,
+// because `indenting` and `outdenting` are `Confined` captures, and
+// field-wise conformance terminates.
+//
+// **Left unmarked here deliberately.** These hooks are a view's edit
+// callbacks; they are *meant* to be thread-confined and `Hooks` is right not
+// to declare `Sendable`. The file keeps the unmarked spelling so the corpus
+// has a site for the honest default, and the marked spelling has its
+// customer in the `context` design (`reactivity.md`), which is where
+// collecting capabilities into a type and then handing them across a tree is
+// the whole point.
 
 // vim: ft=kotlin
